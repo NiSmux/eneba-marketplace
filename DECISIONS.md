@@ -26,14 +26,102 @@
 - 404s never leak model class names.
 - Lists use Laravel's paginator shape (`data`, `links`, `meta`); single items are wrapped in `data`.
 
+## Catalog API (phase 2)
+- **One service, two endpoints.** `GET /api/products` (the grid) and `GET /api/filters` (the sidebar)
+  both go through `ProductCatalog`, so the sidebar can never disagree with the grid about what a
+  filter means. Controllers stay thin; validation lives in one `ProductIndexRequest`.
+- **"From" price is a joined aggregate** (`MIN(price_cents)`, `COUNT(*)` per product). The price
+  filter, the price sort and the price shown on the card all need the same number, so it is computed
+  once per product instead of three times. It is an inner join: a product with no offers can't be bought,
+  so it is hidden. At real scale this would be denormalized onto `products` and kept up to date when
+  offers change; at a few hundred rows the join is faster to build and impossible to get out of sync.
+- **Faceted counts.** Each sidebar group is counted with every *other* filter applied but not its own.
+  Ticking "Steam" therefore still shows how many Xbox products match the remaining filters, which is what
+  lets users switch or add a value. A ticked value that currently has 0 matches stays visible so it can be unticked.
+- **List filters are comma-separated** (`?platform=Steam,Xbox`), money is **integer cents** on the wire
+  (`price_min`, `price_max`); only the browser URL uses euros (`?min=5`), because people read that one.
+- **"Popular" = most competing offers.** There is no sales data, and more sellers is a fair proxy.
+- **Stable pagination.** Every sort ends with `products.id` as a tie-breaker; without it, rows with equal
+  sort values can jump between pages and appear twice or not at all.
+- **Validation errors are 422 in the standard error shape.** `gte:price_min` is only added when `price_min`
+  is present, because Laravel's `gte` rule fails when the field it compares against is missing.
+- Search is a plain escaped `ILIKE` for now (user-typed `%` and `_` are escaped); phase 3 replaces it with `pg_trgm`.
+
+## Frontend (phase 2)
+- **Filter state lives in the URL**, not component state: links are shareable, refresh keeps filters, Back/Forward
+  step through filter changes, and every component reads the same state without a store. Unknown or malformed
+  params fall back to defaults instead of throwing. Any filter change resets `page` to 1; price typing uses
+  `replace` so Back isn't flooded with entries.
+- **TanStack Query for server state.** The query key holds every input of the request, so each filter combination
+  is its own cache entry (revisiting one is instant). `placeholderData: keepPreviousData` keeps the old grid on screen
+  (dimmed) while the next one loads instead of flashing a skeleton on every click, and the abort `signal` cancels
+  stale requests so a slow old response can never overwrite a newer one. Sort and page are left out of the sidebar's
+  key because they don't change the counts.
+- **Price inputs are debounced (500 ms)** through a local draft, so typing is never interrupted by a re-render;
+  the URL is the source of truth and pulls in outside changes (Back, "Clear filters") without rewriting text the user
+  is still typing.
+- **Tailwind v4 with tokens in one `@theme` block** (`src/index.css`). Colors were sampled from screenshots of
+  eneba.com; the font is Montserrat, an open geometric face close to the original. Logo is a text wordmark; icons are
+  Lucide (open source). Cover art is generated from `cover_hue`, since we don't ship copyrighted covers.
+- **React Router is pinned to v7.** v8 requires Node >= 22.22; the v7 API used here is identical.
+- **Not built yet, on purpose:** cashback badges (no cashback in the data model), wishlist, account/cart icons
+  (they arrive with auth and checkout, so there are no dead buttons).
+
+## Catalog extensions (phase 2b)
+- **`products.type`** (Game, DLC, Gift card, Software, Subscription) is a column, like platform and region.
+  It was added with a *new* migration instead of editing the old one: a committed migration is history, and
+  new ones are how a real database evolves. `genre` became nullable, because gift cards, software and
+  subscriptions have no genre; the genre facet skips NULL so it never shows an empty "option".
+- **Operating systems are a table** (`product_operating_systems`, composite primary key), not a comma-separated
+  column: a product runs on several systems and the sidebar must filter and count by each one. The filter is
+  `products.id IN (subquery)` ("has any of these"), which cannot duplicate product rows the way a join would when
+  two selected systems both match.
+- **Seeding rules for OS:** PC platforms (Steam, Epic Games, EA App) run on Windows, plus Mac/Linux for a short
+  hand-picked list of games that really ship there; consoles have none. Software, VPNs and mobile gift cards
+  carry explicit systems (Android and iOS come from those). Platforms `Microsoft` and `Other` were added for
+  items that don't belong to a store.
+- **Seed data stays deterministic and the original games keep their ids and prices:** new item kinds are
+  generated after the games, and OS rows are inserted in batches instead of one query per product.
+- **Gift cards are priced differently:** a narrow spread around face value (a 10 EUR card never costs 5 EUR),
+  no platform or region markup, and USD cards at 0.93 x the face value.
+- **Sidebar:** groups follow eneba.com's order. A group nothing in the current results belongs to is hidden unless
+  something in it is still ticked. Product cards for gift cards, software and subscriptions omit "(Platform)" from
+  the title because the name already says what they are.
+- **Pagination** always shows the first and last page plus 2 pages on each side of the current one, with an
+  ellipsis for any gap, even a single skipped page (page 5 of 50: `1 … 3 4 5 6 7 … 50`). The logic is a pure function
+  (`lib/pagination.ts`), checked against the examples and edge cases. A page past the end (`?page=999`) shows a
+  "that page doesn't exist" state with a way back instead of an empty store.
+- **Search box inside a filter group** appears only for lists longer than 8 options (the same threshold as the
+  "N more" toggle) and is based on the *current* list, so it appears and disappears as other filters change it.
+  Search looks through all options, not just the visible ones, is case-insensitive, and Escape or the X clears it.
+
 ## Auth (planned)
 - Sanctum **Bearer tokens**, not cookie sessions. Cross-domain cookies between Vercel and
   Render (CORS, CSRF, third-party cookie blocking) are a common source of bugs; a token in the
   `Authorization` header avoids all of it.
 
-## Search (planned)
-- Postgres `pg_trgm` (GIN trigram index on `products.name`) for typo-tolerant and partial matches,
-  with no extra infrastructure to host.
+## Search (step 1)
+- No separate endpoint: `GET /api/products?q=` does the search, so the header dropdown and the
+  results page (the Store page) can never disagree on matches or ranking.
+- Match = case-insensitive substring (`ILIKE`, with `%`/`_` escaped) OR `word_similarity(q, name) >= 0.5`
+  (Postgres `pg_trgm`, GIN index, no extra infrastructure). Threshold picked by measuring: typos such as
+  "cyberpnk", "mincraft", "gamepass" score >= 0.58, unrelated junk <= 0.14; 0.4 added noise, 0.6 lost typos.
+- Under the default sort, results are ranked by relevance (name starts with / a word starts with the term,
+  then similarity), then popularity. Any explicit sort the user picks wins over relevance.
+- Frontend: debounced (250 ms) suggestions from 2 characters, ARIA combobox with arrow/Enter/Escape,
+  "See all results" row, previous suggestions kept (dimmed) while the next load, input synced with URL `q`.
+- Known trade-off: suggestions list product variants (same game on different platforms/regions), shown
+  with platform and region so they are distinguishable.
+
+## Product page and cart (step 2)
+- `GET /api/products/{slug}`: details plus only offers that still have an unsold key (`EXISTS` on
+  `game_keys`), cheapest first, each with seller rating/sales and stock. Unknown slug = standard 404.
+- Cart = list of offer ids in localStorage (quantity is always 1: each purchase delivers one unique key).
+  No prices are stored client-side. A tiny external store + `useSyncExternalStore` keeps header badge,
+  buttons and cart page in sync, including across browser tabs.
+- `GET /api/offers?ids=1,2,3` returns live price and stock for the cart lines (max 50). Unknown ids are
+  omitted and sold-out offers come back with `stock: 0`, so the cart flags them and leaves them out of the
+  total instead of silently dropping lines. Checkout (step 4) will recompute prices server-side anyway.
 
 ## Payment (planned)
 - Simulated: a fake card form; the backend marks the order paid and delivers keys. A magic
