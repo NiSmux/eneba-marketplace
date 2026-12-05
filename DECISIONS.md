@@ -95,10 +95,20 @@
   "N more" toggle) and is based on the *current* list, so it appears and disappears as other filters change it.
   Search looks through all options, not just the visible ones, is case-insensitive, and Escape or the X clears it.
 
-## Auth (planned)
-- Sanctum **Bearer tokens**, not cookie sessions. Cross-domain cookies between Vercel and
-  Render (CORS, CSRF, third-party cookie blocking) are a common source of bugs; a token in the
-  `Authorization` header avoids all of it.
+## Auth (step 4a)
+- Sanctum **Bearer tokens**, not cookie sessions. Cross-domain cookies between Vercel and Render (CORS,
+  CSRF, third-party cookie blocking) are a common source of bugs; a token in the `Authorization` header
+  avoids all of it.
+- Endpoints: `POST /api/auth/register`, `POST /api/auth/login` (both return `{token, user}`, throttled to
+  10/min per IP), `POST /api/auth/logout` (revokes only the current token), `GET /api/auth/me`.
+- Emails are lower-cased and unique; passwords 8-72 chars (72 = bcrypt's real limit). Login gives the same
+  422 "credentials do not match" for unknown email and wrong password (no account enumeration).
+- Token lives in localStorage so a refresh keeps you signed in. Known trade-off: readable by injected
+  scripts (XSS), unlike an httpOnly cookie. Accepted because of the cross-domain setup; tokens can be
+  revoked server-side. The API layer clears the token on any 401, so an expired/revoked token signs the
+  user out instead of leaving a broken session. Sign-in/out is synced across tabs.
+- Frontend guard `RequireAuth` redirects to `/login?next=...`; `next` is accepted only if it is an in-app
+  path (no open redirect). The API enforces the same rule: the guard is only UX.
 
 ## Search (step 1)
 - No separate endpoint: `GET /api/products?q=` does the search, so the header dropdown and the
@@ -122,6 +132,20 @@
 - `GET /api/offers?ids=1,2,3` returns live price and stock for the cart lines (max 50). Unknown ids are
   omitted and sold-out offers come back with `stock: 0`, so the cart flags them and leaves them out of the
   total instead of silently dropping lines. Checkout (step 4) will recompute prices server-side anyway.
+
+## Homepage (step 3)
+- Three blocks, three endpoints, three backend services, so nothing is hardcoded in the frontend and a
+  block can fail without taking the page down (each shows its own "Try again"):
+  - `GET /api/home/banners`: `BannerService` over the `banners` table (title, subtitle, CTA, in-app link,
+    hue, position, active flag). No active banners = block hidden.
+  - `GET /api/home/best-sellers?limit=`: `BestSellerService` over the `best_sellers` ranking table, one
+    entry per game title. Seeded here; in production a scheduled job would refresh it from order data.
+  - `GET /api/home/deals?limit=`: `DealService`, computed live from `offers`: products with >= 3 offers
+    whose cheapest offer is >= 15% below the average offer. The badge shows that saving. No table, so a deal
+    can never advertise a price nobody sells at.
+- `HomeContentSeeder` only replaces `banners` and `best_sellers` and can be run alone, so the live catalog
+  is not reseeded: `php artisan db:seed --class=HomeContentSeeder`.
+- Banners are generated gradients (no copyrighted artwork); no auto-advance, so nothing moves by itself.
 
 ## Payment (planned)
 - Simulated: a fake card form; the backend marks the order paid and delivers keys. A magic

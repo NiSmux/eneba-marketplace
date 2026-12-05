@@ -1,5 +1,6 @@
 import { ShoppingCart } from 'lucide-react'
 import { Link } from 'react-router'
+import { signOut, useAuth } from '../../features/auth/hooks'
 import { useCart } from '../../features/cart/hooks'
 import { SearchBox } from '../search/SearchBox'
 
@@ -17,6 +18,7 @@ const NAV_LINKS = [
 
 export function Header() {
   const { count } = useCart()
+  const { isSignedIn, user } = useAuth()
 
   return (
     // relative + z-30: the search dropdown must paint above the page content under the header.
@@ -34,10 +36,26 @@ export function Header() {
             English <span className="px-1 opacity-60">|</span> EUR
           </span>
 
+          <div className="ml-auto flex items-center gap-4 text-sm font-semibold">
+            {isSignedIn ? (
+              <>
+                <Link to="/orders" className="hidden max-w-32 truncate hover:text-mint sm:block">
+                  {user ? user.name : 'My orders'}
+                </Link>
+                <button type="button" onClick={signOut} className="cursor-pointer hover:text-mint">
+                  Sign out
+                </button>
+              </>
+            ) : (
+              <Link to="/login" className="hover:text-mint">
+                Sign in
+              </Link>
+            )}
+
           <Link
             to="/cart"
             aria-label={count > 0 ? `Cart, ${count} ${count === 1 ? 'item' : 'items'}` : 'Cart'}
-            className="relative ml-auto p-1 hover:text-mint"
+            className="relative p-1 hover:text-mint"
           >
             <ShoppingCart size={24} aria-hidden />
             {count > 0 && (
@@ -46,6 +64,7 @@ export function Header() {
               </span>
             )}
           </Link>
+          </div>
         </div>
       </div>
 

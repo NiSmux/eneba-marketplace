@@ -1,9 +1,10 @@
 <?php
 
+use App\Http\Controllers\AuthController;
 use App\Http\Controllers\FilterController;
+use App\Http\Controllers\HomeController;
 use App\Http\Controllers\OfferController;
 use App\Http\Controllers\ProductController;
-use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 
@@ -14,10 +15,22 @@ Route::get('/health', function () {
     return response()->json(['status' => 'ok']);
 });
 
+// Homepage blocks (public): one endpoint per block
+Route::get('/home/banners', [HomeController::class, 'banners']);
+Route::get('/home/best-sellers', [HomeController::class, 'bestSellers']);
+Route::get('/home/deals', [HomeController::class, 'deals']);
+
 // Catalog (public)
 Route::get('/products', [ProductController::class, 'index']);
 Route::get('/products/{slug}', [ProductController::class, 'show']);
 Route::get('/offers', [OfferController::class, 'index']);
 Route::get('/filters', [FilterController::class, 'index']);
 
-Route::middleware('auth:sanctum')->get('/user', fn (Request $request) => $request->user());
+// Authentication. Register and login are throttled per IP to slow down password guessing.
+Route::post('/auth/register', [AuthController::class, 'register'])->middleware('throttle:10,1');
+Route::post('/auth/login', [AuthController::class, 'login'])->middleware('throttle:10,1');
+
+Route::middleware('auth:sanctum')->group(function () {
+    Route::post('/auth/logout', [AuthController::class, 'logout']);
+    Route::get('/auth/me', [AuthController::class, 'me']);
+});

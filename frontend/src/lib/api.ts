@@ -1,3 +1,5 @@
+import { clearToken, getToken } from './authToken'
+
 // Base URL of the Laravel API (with the /api prefix). Set VITE_API_URL per environment.
 const API_URL = (import.meta.env.VITE_API_URL ?? 'http://127.0.0.1:8000/api').replace(/\/+$/, '')
 
@@ -19,17 +21,22 @@ export class ApiError extends Error {
   }
 }
 
-export async function apiGet<T>(
-  path: string,
-  params?: URLSearchParams,
-  signal?: AbortSignal,
-): Promise<T> {
+async function request<T>(method: 'GET' | 'POST', path: string, options: { params?: URLSearchParams; body?: unknown; signal?: AbortSignal }): Promise<T> {
+  const { params, body, signal } = options
   const query = params && params.size > 0 ? `?${params.toString()}` : ''
+
+  const headers: Record<string, string> = { Accept: 'application/json' }
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  // Sent on every request when signed in: public endpoints simply ignore it.
+  const token = getToken()
+  if (token) headers.Authorization = `Bearer ${token}`
 
   let response: Response
   try {
     response = await fetch(`${API_URL}${path}${query}`, {
-      headers: { Accept: 'application/json' },
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
       signal,
     })
   } catch (error) {
@@ -40,13 +47,19 @@ export async function apiGet<T>(
   }
 
   if (!response.ok) {
-    const body = (await response.json().catch(() => null)) as ErrorBody | null
-    throw new ApiError(
-      body?.message ?? `Request failed (${response.status}).`,
-      response.status,
-      body?.errors,
-    )
+    // We sent a token and the server said it isn't valid (expired or revoked): sign out locally.
+    if (response.status === 401 && token) clearToken()
+    const errorBody = (await response.json().catch(() => null)) as ErrorBody | null
+    throw new ApiError(errorBody?.message ?? `Request failed (${response.status}).`, response.status, errorBody?.errors)
   }
 
   return (await response.json()) as T
+}
+
+export function apiGet<T>(path: string, params?: URLSearchParams, signal?: AbortSignal): Promise<T> {
+  return request<T>('GET', path, { params, signal })
+}
+
+export function apiPost<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  return request<T>('POST', path, { body: body ?? {}, signal })
 }
