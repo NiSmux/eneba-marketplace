@@ -10,6 +10,7 @@ unique key.
 | **API** | https://eneba-marketplace-26pt.onrender.com/api (health check: `/api/health`) |
 | **Demo login** | `demo@example.com` / `password` (or register a new account) |
 | **Test cards** | `4242 4242 4242 4242` succeeds · `4000 0000 0000 0002` declined · `4000 0000 0000 9995` insufficient funds (any future expiry, any CVC) |
+| **AI chat history** | https://claude.ai/share/2297802c-5dc5-4565-af79-3a886c31cd5b |
 
 > The API runs on Render's free plan and sleeps when idle, so the **first request after a break can take
 > about a minute**. After that it is fast.
