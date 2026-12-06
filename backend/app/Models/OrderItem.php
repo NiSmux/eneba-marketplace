@@ -12,6 +12,11 @@ class OrderItem extends Model
         'order_id',
         'offer_id',
         'product_name',
+        'product_slug',
+        'product_type',
+        'platform',
+        'region',
+        'seller_name',
         'unit_price_cents',
         'quantity',
     ];

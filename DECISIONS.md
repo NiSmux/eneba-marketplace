@@ -126,8 +126,7 @@
 ## Product page and cart (step 2)
 - `GET /api/products/{slug}`: details plus only offers that still have an unsold key (`EXISTS` on
   `game_keys`), cheapest first, each with seller rating/sales and stock. Unknown slug = standard 404.
-- Cart = list of offer ids in localStorage (quantity is always 1: each purchase delivers one unique key).
-  No prices are stored client-side. A tiny external store + `useSyncExternalStore` keeps header badge,
+- Cart in localStorage (`eneba.cart.v2`, see "Cart v2" below; v1 was a plain list of offer ids). A tiny external store + `useSyncExternalStore` keeps header badge,
   buttons and cart page in sync, including across browser tabs.
 - `GET /api/offers?ids=1,2,3` returns live price and stock for the cart lines (max 50). Unknown ids are
   omitted and sold-out offers come back with `stock: 0`, so the cart flags them and leaves them out of the
@@ -147,9 +146,58 @@
   is not reseeded: `php artisan db:seed --class=HomeContentSeeder`.
 - Banners are generated gradients (no copyrighted artwork); no auto-advance, so nothing moves by itself.
 
-## Payment (planned)
-- Simulated: a fake card form; the backend marks the order paid and delivers keys. A magic
-  card number triggers a declined payment to exercise the failure path.
+## Checkout, payment and orders (step 4b)
+- `POST /api/checkout` (signed-in only) takes offer ids + card fields. Card data is validated (format, Luhn
+  checksum, expiry) and passed to a `SimulatedGateway`; it is never stored. Test numbers pick the outcome:
+  `4242...4242` succeeds, `4000...0002` is declined, `4000...9995` insufficient funds. Swapping in a real
+  provider means replacing that one class.
+- `CheckoutService` does everything in one DB transaction, all or nothing:
+  - prices are read from `offers` on the server (a price sent by the client is ignored);
+  - each key is claimed with `SELECT ... FOR UPDATE SKIP LOCKED`, offers locked in id order. Two buyers racing
+    for the last key: one gets it, the other skips the locked row and gets "just sold out" (409), never the
+    same key twice and never a deadlock. Verified with concurrent sessions;
+  - declined payment or any missing key rolls everything back: no order, no key sold.
+- Idempotency: the browser sends an `Idempotency-Key` per checkout page visit; a repeated request (double
+  click, retry after a timeout) returns the first order (200) instead of buying again. Unique on
+  `(user_id, key)`, and a race between two identical requests is handled too.
+- Order lines snapshot product, platform, region, seller and price, so history never changes after the fact.
+- `GET /api/orders` lists the user's orders **without** key codes; `GET /api/orders/{id}` includes them.
+  Another user's order is a plain 404 (no enumeration). `GameKey::$hidden = ['code']` keeps codes out of
+  JSON by accident; the order resource reveals them explicitly.
+- Known limit: a declined payment leaves no record (the transaction rolls back). A real system would also
+  store failed attempts for fraud review.
+
+## Product page redesign (step 5)
+- Two columns: content on the left, a sticky purchase panel (best in-stock offer) on the right; on mobile the
+  panel sits right under the title. "Buy now" puts the offer in the cart and opens checkout. A guest is sent
+  to login and returns to checkout, because the checkout route is behind the sign-in guard and the cart lives
+  in the browser. Existing cart items are kept.
+- `GET /api/products/{slug}` now returns every offer: in-stock cheapest first, sold-out last (shown disabled),
+  plus publisher, languages, PC system requirements, an activation guide and related products.
+- "Players also viewed" = other platform/region versions of the same name first, topped up to 4 with the most
+  popular products of the same type (and genre). Gift cards have no variants, so an empty row would
+  otherwise appear.
+- Publisher, languages and system requirements are deterministic sample data (`App\Support\ProductDetails`,
+  loaded by `ProductDetailsSeeder`, which updates only those columns and can be run on its own). PC
+  requirements exist only for base games on PC platforms and are tiered by genre. Activation guides are
+  generic text per platform (`App\Support\ActivationGuide`), not per-game instructions.
+- Tabs follow the ARIA tabs pattern (arrow keys, Home/End). Detail rows without a value are omitted.
+
+## Cart v2: quantities and validation
+- A line is `{offerId, quantity, priceCents, slug}`. Adding an offer already in the cart raises its quantity
+  (max 10 per offer, or the offer's stock) instead of adding a second line. Old v1 carts are migrated.
+- The price in storage is only a snapshot used to say "price changed from X to Y". Real prices and stock are
+  re-fetched from `/api/offers?ids=` every time the cart or checkout opens, and checkout recomputes everything
+  on the server (a price sent by the client is ignored).
+- Messages: price changed (informational, "Got it" dismisses), only N left (blocks checkout, "Set to N" fixes
+  it), sold out / no longer available (blocks checkout; Remove, plus a link to the product's other offers).
+- Checkout API takes `items: [{offer_id, quantity 1..10}]`. It locks N unsold keys per offer with
+  `FOR UPDATE SKIP LOCKED` in one transaction, so it is still all-or-nothing and two buyers never get the same
+  key. Not enough keys = 409 "Only N left", nothing sold. One order item per offer carries `quantity` and
+  `keys[]` (not one row per key), so the order shows unit price x quantity.
+- The buying flow (`/cart`, `/checkout`, `/checkout/success/:id`) uses a slim header with logo and a
+  Cart > Payment > Receive key progress, no search or nav. The confirmation is its own route instead of a
+  navigation-state flag, so reloading it still works. `/orders/:id` keeps the normal layout.
 
 ## Scope cuts
 No seller dashboard, reviews, wishlist, i18n/currency conversion, or key emails (keys show on

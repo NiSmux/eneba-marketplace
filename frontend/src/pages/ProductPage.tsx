@@ -1,13 +1,15 @@
-import { Check, ShoppingCart, Star } from 'lucide-react'
 import { Link, useParams } from 'react-router'
 import { PrimaryButton, StatePanel } from '../components/StatePanel'
 import { ProductCover } from '../components/ProductCover'
-import { useCart } from '../features/cart/hooks'
+import { InfoGrid } from '../components/product/InfoGrid'
+import { OffersSection } from '../components/product/OffersSection'
+import { ProductDetailsSection } from '../components/product/ProductDetailsSection'
+import { PurchasePanel } from '../components/product/PurchasePanel'
+import { RelatedProducts } from '../components/product/RelatedProducts'
 import { isActivatableRegion, productTitle } from '../features/catalog/title'
 import { useProduct } from '../features/product/hooks'
-import type { Offer, ProductDetail } from '../features/product/types'
+import type { ProductDetail } from '../features/product/types'
 import { ApiError } from '../lib/api'
-import { formatMoney } from '../lib/money'
 import { useDocumentTitle } from '../lib/useDocumentTitle'
 
 export function ProductPage() {
@@ -57,154 +59,51 @@ function ProductDetails({ product }: { product: ProductDetail }) {
         </Link>
       </nav>
 
-      <div className="grid gap-8 md:grid-cols-[280px_1fr]">
-        <div className="mx-auto w-full max-w-[280px] md:max-w-none">
-          <ProductCover name={product.name} hue={product.cover_hue} platform={product.platform} />
-        </div>
+      {/*
+        Two columns on large screens: content on the left, a sticky purchase panel on the right that
+        spans the whole height. On mobile everything stacks and the panel lands right after the title
+        (the grid rows are: title, panel, then the rest).
+      */}
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_360px] lg:gap-x-10">
+        <header className="flex items-start gap-4 sm:gap-6 lg:col-start-1 lg:row-start-1">
+          <div className="w-24 shrink-0 sm:w-40">
+            <ProductCover name={product.name} hue={product.cover_hue} platform={product.platform} />
+          </div>
+          <div className="min-w-0">
+            <h1 className="text-2xl font-extrabold leading-tight sm:text-3xl">{productTitle(product)}</h1>
+            <p className={`mt-2 text-sm font-bold uppercase ${activatable ? 'text-mint' : 'text-pink'}`}>{product.region}</p>
+            {product.publisher && <p className="mt-1 text-sm text-muted">by {product.publisher}</p>}
+          </div>
+        </header>
 
-        <div>
-          <h1 className="text-2xl font-extrabold leading-tight sm:text-3xl">{productTitle(product)}</h1>
-          <p className={`mt-2 text-sm font-bold uppercase ${activatable ? 'text-mint' : 'text-pink'}`}>
-            {product.region}
-            {!activatable && <span className="ml-2 font-medium normal-case text-muted">check that your account can activate this region</span>}
-          </p>
+        <PurchasePanel product={product} className="lg:sticky lg:top-4 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:self-start" />
 
-          <dl className="mt-5 grid grid-cols-[max-content_1fr] gap-x-6 gap-y-2 text-sm">
-            <dt className="text-subtle">Platform</dt>
-            <dd className="font-semibold">{product.platform}</dd>
-            <dt className="text-subtle">Type</dt>
-            <dd className="font-semibold">{product.type}</dd>
-            {product.genre && (
-              <>
-                <dt className="text-subtle">Genre</dt>
-                <dd className="font-semibold">{product.genre}</dd>
-              </>
-            )}
-            {product.operating_systems.length > 0 && (
-              <>
-                <dt className="text-subtle">Runs on</dt>
-                <dd className="font-semibold">{product.operating_systems.join(', ')}</dd>
-              </>
-            )}
-            {product.release_date && (
-              <>
-                <dt className="text-subtle">Release date</dt>
-                <dd className="font-semibold">{product.release_date}</dd>
-              </>
-            )}
-          </dl>
-
-          <p className="mt-6 max-w-2xl text-sm leading-relaxed text-muted">{product.description}</p>
+        <div className="min-w-0 space-y-10 lg:col-start-1 lg:row-start-2">
+          <InfoGrid product={product} />
+          <OffersSection product={product} />
+          <ProductDetailsSection product={product} />
         </div>
       </div>
 
-      <section aria-labelledby="offers-heading" className="mt-10">
-        <h2 id="offers-heading" className="text-xl font-extrabold">
-          {product.offers.length > 0
-            ? `${product.offers.length} ${product.offers.length === 1 ? 'offer' : 'offers'} from sellers`
-            : 'Offers'}
-        </h2>
-
-        {product.offers.length === 0 ? (
-          <div className="mt-4">
-            <StatePanel title="Out of stock" message="No seller has keys for this product right now. Check back later." />
-          </div>
-        ) : (
-          <OffersTable product={product} />
-        )}
-      </section>
+      <RelatedProducts products={product.related} />
     </div>
-  )
-}
-
-function OffersTable({ product }: { product: ProductDetail }) {
-  return (
-    <table className="mt-4 w-full border-collapse bg-surface text-left text-sm">
-      <thead>
-        <tr className="border-b border-white/15 text-xs uppercase text-subtle">
-          <th scope="col" className="px-3 py-3 font-semibold sm:px-4">
-            Seller
-          </th>
-          <th scope="col" className="px-3 py-3 font-semibold sm:px-4">
-            Price
-          </th>
-          <th scope="col" className="px-3 py-3 sm:px-4">
-            <span className="sr-only">Add to cart</span>
-          </th>
-        </tr>
-      </thead>
-      <tbody>
-        {product.offers.map((offer, index) => (
-          <OfferRow key={offer.id} offer={offer} currency={product.currency} bestPrice={index === 0} />
-        ))}
-      </tbody>
-    </table>
-  )
-}
-
-function OfferRow({ offer, currency, bestPrice }: { offer: Offer; currency: string; bestPrice: boolean }) {
-  const cart = useCart()
-  const inCart = cart.has(offer.id)
-  const lowStock = offer.stock <= 3
-
-  return (
-    <tr className="border-b border-white/10 last:border-0">
-      <th scope="row" className="px-3 py-4 font-normal sm:px-4">
-        <span className="block font-bold">{offer.seller.name}</span>
-        <span className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted">
-          <span className="inline-flex items-center gap-1">
-            <Star size={12} aria-hidden className="fill-cta text-cta" />
-            <span aria-label={`Rating ${offer.seller.rating} out of 5`}>{offer.seller.rating.toFixed(1)}</span>
-          </span>
-          <span>{offer.seller.sales_count.toLocaleString('en-IE')} sales</span>
-          <span className={lowStock ? 'font-bold text-pink' : 'text-lime'}>
-            {lowStock ? `Only ${offer.stock} left` : 'In stock'}
-          </span>
-        </span>
-      </th>
-
-      <td className="whitespace-nowrap px-3 py-4 sm:px-4">
-        <span className="text-lg font-extrabold">{formatMoney(offer.price_cents, currency)}</span>
-        {bestPrice && <span className="mt-0.5 block text-xs font-bold text-mint">Best price</span>}
-      </td>
-
-      <td className="px-3 py-4 text-right sm:px-4">
-        {inCart ? (
-          <Link
-            to="/cart"
-            className="inline-flex items-center gap-1.5 border border-mint px-3 py-2 text-xs font-bold text-mint sm:text-sm"
-          >
-            <Check size={16} aria-hidden />
-            In cart
-          </Link>
-        ) : (
-          <button
-            type="button"
-            onClick={() => cart.add(offer.id)}
-            className="inline-flex cursor-pointer items-center gap-1.5 bg-cta px-3 py-2 text-xs font-bold text-surface hover:brightness-95 sm:text-sm"
-          >
-            <ShoppingCart size={16} aria-hidden />
-            Add to cart
-          </button>
-        )}
-      </td>
-    </tr>
   )
 }
 
 function ProductSkeleton() {
   return (
     <div className="page-container py-8" aria-busy="true" aria-label="Loading product">
-      <div className="grid animate-pulse gap-8 md:grid-cols-[280px_1fr]">
-        <div className="aspect-[3/4] w-full max-w-[280px] bg-surface" />
-        <div className="space-y-4">
-          <div className="h-9 w-3/4 bg-surface" />
-          <div className="h-4 w-24 bg-surface" />
-          <div className="h-28 w-full max-w-md bg-surface" />
-          <div className="h-20 w-full max-w-2xl bg-surface" />
+      <div className="grid animate-pulse gap-8 lg:grid-cols-[minmax(0,1fr)_360px]">
+        <div className="space-y-6">
+          <div className="flex gap-6">
+            <div className="aspect-[3/4] w-24 bg-surface sm:w-40" />
+            <div className="h-9 w-3/4 bg-surface" />
+          </div>
+          <div className="h-28 bg-surface" />
+          <div className="h-48 bg-surface" />
         </div>
+        <div className="h-56 bg-surface" />
       </div>
-      <div className="mt-10 h-48 animate-pulse bg-surface" />
     </div>
   )
 }

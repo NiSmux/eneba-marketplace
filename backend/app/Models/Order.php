@@ -18,6 +18,7 @@ class Order extends Model
         'total_cents',
         'currency',
         'payment_reference',
+        'idempotency_key',
     ];
 
     protected function casts(): array

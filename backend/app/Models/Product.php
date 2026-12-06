@@ -30,6 +30,9 @@ class Product extends Model
         'platform',
         'region',
         'genre',
+        'publisher',
+        'languages',
+        'system_requirements',
         'description',
         'release_date',
         'cover_hue',
@@ -40,6 +43,8 @@ class Product extends Model
         return [
             'release_date' => 'date',
             'cover_hue' => 'integer',
+            'languages' => 'array',
+            'system_requirements' => 'array',
         ];
     }
 

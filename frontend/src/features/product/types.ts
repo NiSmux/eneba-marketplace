@@ -1,3 +1,5 @@
+import type { Product } from '../catalog/types'
+
 export interface Seller {
   id: number
   name: string
@@ -15,6 +17,19 @@ export interface Offer {
   seller: Seller
 }
 
+export interface SystemRequirements {
+  processor: string
+  memory: string
+  graphics: string
+  storage: string
+}
+
+export interface ActivationGuide {
+  title: string
+  steps: string[]
+  note: string
+}
+
 export interface ProductDetail {
   id: number
   slug: string
@@ -23,6 +38,12 @@ export interface ProductDetail {
   platform: string
   region: string
   genre: string | null
+  publisher: string | null
+  /** null when languages don't apply (gift cards, subscriptions). */
+  languages: string[] | null
+  /** PC games only. */
+  system_requirements: SystemRequirements | null
+  activation_guide: ActivationGuide
   description: string
   cover_hue: number
   release_date: string | null
@@ -30,8 +51,10 @@ export interface ProductDetail {
   currency: string
   /** null when no offer is in stock. */
   from_price_cents: number | null
-  /** In-stock offers, cheapest first. */
+  /** In-stock offers first (cheapest first), sold-out ones last. */
   offers: Offer[]
+  /** Other platform/region versions of this game, then similar products. */
+  related: Product[]
 }
 
 /** An offer as returned for the cart: includes the product it belongs to. */

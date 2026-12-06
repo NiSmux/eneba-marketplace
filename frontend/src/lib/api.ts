@@ -21,11 +21,11 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(method: 'GET' | 'POST', path: string, options: { params?: URLSearchParams; body?: unknown; signal?: AbortSignal }): Promise<T> {
-  const { params, body, signal } = options
+async function request<T>(method: 'GET' | 'POST', path: string, options: { params?: URLSearchParams; body?: unknown; signal?: AbortSignal; headers?: Record<string, string> }): Promise<T> {
+  const { params, body, signal, headers: extraHeaders } = options
   const query = params && params.size > 0 ? `?${params.toString()}` : ''
 
-  const headers: Record<string, string> = { Accept: 'application/json' }
+  const headers: Record<string, string> = { Accept: 'application/json', ...extraHeaders }
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   // Sent on every request when signed in: public endpoints simply ignore it.
   const token = getToken()
@@ -60,6 +60,6 @@ export function apiGet<T>(path: string, params?: URLSearchParams, signal?: Abort
   return request<T>('GET', path, { params, signal })
 }
 
-export function apiPost<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-  return request<T>('POST', path, { body: body ?? {}, signal })
+export function apiPost<T>(path: string, body?: unknown, options?: { signal?: AbortSignal; headers?: Record<string, string> }): Promise<T> {
+  return request<T>('POST', path, { body: body ?? {}, signal: options?.signal, headers: options?.headers })
 }
